@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#173c32">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="Organiza el angelito familiar con sorteo privado y reglas personalizadas.">
+  <title>Angelito Familiar</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="ambient ambient-one"></div>
+  <div class="ambient ambient-two"></div>
+  <header class="site-header">
+    <a class="brand" href="./" aria-label="Angelito Familiar, inicio">
+      <span class="brand-mark">✦</span>
+      <span>Angelito <strong>Familiar</strong></span>
+    </a>
+    <span class="header-note">Una sorpresa para compartir</span>
+  </header>
+
+  <main id="app" class="shell" aria-live="polite">
+    <section class="loading-card panel">
+      <div class="spinner"></div>
+      <p>Preparando la sorpresa...</p>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <span>Hecho para compartir en familia</span>
+    <span>✧</span>
+    <span>Angelito Familiar</span>
+  </footer>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="app.js" defer></script>
+</body>
+</html>

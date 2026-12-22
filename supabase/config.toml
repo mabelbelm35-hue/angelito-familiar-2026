@@ -1,0 +1,4 @@
+project_id = "angelito-familiar"
+
+[functions.angelito]
+verify_jwt = false
