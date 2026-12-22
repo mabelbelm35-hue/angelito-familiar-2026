@@ -1,5 +1,5 @@
 # Angelito Familiar
 
-Read the Spanish setup guide in [LEEME.md](LEEME.md).
+Consulta la documentación completa de arquitectura, instalación, actualización de listas de deseos, pruebas y desinstalación en [LEEME.md](LEEME.md).
 
-This project uses GitHub Pages for the public frontend and a Supabase Edge Function for event management and encrypted assignments.
+Este proyecto publica su interfaz estática en GitHub Pages y utiliza una Edge Function en Supabase para gestionar el sorteo cifrado y las listas de deseos firmadas por cada participante.

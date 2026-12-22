@@ -17,6 +17,7 @@ create table if not exists public.angelito_participants (
   id uuid primary key default gen_random_uuid(),
   event_id uuid not null references public.angelito_events(id) on delete cascade,
   name text not null check (char_length(name) between 1 and 70),
+  wishlist text not null default '' check (char_length(wishlist) <= 600),
   invite_hash text,
   public_key jsonb,
   private_key_ciphertext text,

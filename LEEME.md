@@ -1,104 +1,122 @@
-# Angelito Familiar 🎄
+# Angelito Familiar
 
-Una página web estática para organizar un intercambio de regalos con exclusiones entre familiares. El sitio se publica en GitHub Pages y usa una Supabase Edge Function para gestionar el sorteo.
+Aplicación web estática para organizar un intercambio familiar de regalos con restricciones mutuas, asignaciones cifradas de extremo a extremo y lista de deseos individual. El sitio público se sirve desde GitHub Pages y delega el almacenamiento y el sorteo en una Edge Function de Supabase.
 
-## Qué incluye
+## Propósito y características
 
-- Creación de un sorteo y panel de organización protegido por una clave aleatoria.
-- Participantes añadidos por nombre, con invitaciones individuales para inscribirse.
-- Restricciones mutuas entre dos participantes (por ejemplo, madre ↔ hijo o pareja ↔ pareja).
-- Sorteo uno-a-uno: nadie se asigna a sí mismo y cada persona recibe un único regalo.
-- Un enlace personal por participante, consultable varias veces.
-- Cada participante crea su propia contraseña. Su clave privada se cifra en el navegador con PBKDF2 + AES-GCM. La Edge Function cifra el nombre asignado con su clave pública RSA-OAEP.
-- El panel organizador no tiene una función para consultar resultados y la base de datos no guarda asignaciones en texto claro.
+- Panel de organización protegido por una clave aleatoria generada en el navegador.
+- Alta de participantes con enlaces individuales de invitación de un solo uso.
+- Reglas mutuas de exclusión entre parejas de participantes (por ejemplo, padres e hijos o cónyuges).
+- Lista de deseos opcional por participante (hasta 600 caracteres), editable tanto al inscribirse como antes o después del sorteo.
+- Privacidad criptográfica: cada participante protege su clave privada RSA con su contraseña mediante PBKDF2 y AES-GCM en su propio dispositivo. La función de servidor cifra la asignación con RSA-OAEP y verifica las ediciones de la lista de deseos con firmas RSA-PSS, sin recibir nunca la contraseña ni registrar quién consulta la lista de quién.
 
-## Antes de empezar
+## Estructura del proyecto
 
-Necesitas:
+- `index.html`: documento principal, cabeceras de seguridad (`no-referrer`), estructura semántica y regiones vivas accesibles.
+- `styles.css`: hoja de estilos adaptable (escritorio, tableta y teléfono) con contraste verificado según WCAG AA y objetivos táctiles de al menos 44 px.
+- `app.js`: cliente web sin dependencias externas, encargado del cifrado local, las firmas RSA-PSS y las vistas de organización, invitación y consulta.
+- `supabase/config.toml`: configuración de la función `angelito` (`verify_jwt = false` porque la función autentica claves de administración, invitaciones y firmas RSA).
+- `supabase/migrations/202612210001_angelito.sql`: esquema completo de tablas (`angelito_events`, `angelito_participants`, `angelito_exclusions`) con seguridad a nivel de fila (RLS) cerrada al acceso público directo.
+- `supabase/migrations/202612220001_lista_deseos.sql`: migración incremental e idempotente para añadir la columna `wishlist` a proyectos ya creados.
+- `supabase/functions/angelito/index.ts`: lógica del servidor en Deno para crear sorteos, gestionar participantes y reglas, guardar listas de deseos firmadas y ejecutar el sorteo cifrado.
+- `tests/angelito.test.mjs`: batería de pruebas automatizadas sobre Node.js para validar el flujo criptográfico, la lista de deseos y la higiene de interfaz.
+- `.github/workflows/static.yml`: despliegue automático del sitio estático en GitHub Pages al publicar en la rama `main`.
 
-1. Una cuenta de GitHub.
-2. Una cuenta de Supabase: <https://supabase.com/dashboard>.
-3. Supabase CLI instalado en tu computadora. Guía oficial: <https://supabase.com/docs/guides/cli>.
+## Flujo de trabajo y arquitectura
 
-## Paso 1 — Crear el proyecto en Supabase
+```mermaid
+sequenceDiagram
+    participant Org as Organizadora
+    participant Inv as Familiar A (Navegador)
+    participant Amigo as Familiar B (Navegador)
+    participant Edge as Supabase Edge Function
+    participant BD as Tablas PostgreSQL (RLS)
 
-1. Entra en <https://database.new> y crea un proyecto.
-2. Guarda la contraseña de base de datos en un lugar seguro.
-3. Espera a que el proyecto termine de crearse.
-4. En el menú del proyecto, abre **SQL Editor** y crea una consulta nueva.
-5. Abre `supabase/migrations/202612210001_angelito.sql` de esta carpeta, copia todo el contenido, pégalo en SQL Editor y pulsa **Run**.
-6. En **Project Settings → API Keys**, copia el **Project URL** y la **Publishable key**. No copies la Secret key para el sitio web.
-
-## Paso 2 — Conectar la página a Supabase
-
-1. Abre `app.js`.
-2. Al principio del archivo, reemplaza estos dos valores:
-
-```js
-const CONFIG = {
-  supabaseUrl: "PON_AQUI_TU_URL_DE_SUPABASE",
-  publishableKey: "PON_AQUI_TU_CLAVE_PUBLICABLE_DE_SUPABASE",
-  functionName: "angelito"
-};
+    Org->>Edge: create_event / add_participants
+    Edge->>BD: Guarda hash de administración e invitaciones
+    Inv->>Inv: Genera par RSA-3072 y cifra clave privada con contraseña
+    Inv->>Edge: enroll (clave pública + clave privada cifrada + lista de deseos)
+    Edge->>BD: Registra inscripción y deseos de Familiar A
+    Org->>Edge: draw (ejecuta asignación respetando exclusiones)
+    Edge->>BD: Cifra "Familiar A" con la clave pública de Familiar B
+    Amigo->>Edge: get_result (solicita su sobre cifrado y listas del evento)
+    Amigo->>Amigo: Descifra "Familiar A" localmente con su contraseña
+    Amigo->>Amigo: Muestra en pantalla la lista de deseos de Familiar A
+    Inv->>Inv: Firma cambios de su lista con RSA-PSS
+    Inv->>Edge: save_wishlist (texto + marca temporal + firma)
+    Edge->>BD: Verifica firma con clave pública y actualiza wishlist
 ```
 
-3. Usa tu Project URL en `supabaseUrl` y la Publishable key en `publishableKey`.
-4. Guarda el archivo.
+## Dependencias
 
-La Publishable key está diseñada para estar en el navegador. **Nunca pongas una Secret key ni una service-role key en `app.js`, GitHub o cualquier archivo público.**
+Este proyecto no instala paquetes locales (`node_modules`) ni herramientas globales obligatorias:
 
-## Paso 3 — Desplegar la Edge Function
+- **Cliente web**: HTML5, CSS3 y JavaScript estándar con la API nativa `Web Crypto` del navegador.
+- **Servidor**: Supabase (PostgreSQL con `pgcrypto` y Supabase Edge Functions sobre Deno).
+- **Pruebas locales (opcional para mantenimiento)**: Node.js 20 o superior utilizando únicamente sus módulos integrados (`node:test`, `node:assert`, `node:vm`, `crypto`).
 
-Abre una terminal dentro de la carpeta `angelito-familiar` y ejecuta:
+## Instalación desde cero
 
-```bash
-supabase login
-supabase link --project-ref TU_PROJECT_REF
-supabase functions deploy angelito
+### Paso 1: Crear la base de datos en Supabase
+
+1. Crea un proyecto en <https://supabase.com/dashboard>.
+2. Abre **SQL Editor**, copia el contenido íntegro de `supabase/migrations/202612210001_angelito.sql` y ejecútalo con **Run**.
+3. En **Project Settings > API Keys**, copia el **Project URL** y la **Publishable key** (nunca copies la clave secreta al cliente web).
+
+### Paso 2: Configurar el cliente web
+
+1. Abre `app.js` y actualiza el bloque `CONFIG` al inicio del archivo con tu `supabaseUrl` y tu `publishableKey`.
+2. Guarda el archivo.
+
+### Paso 3: Publicar la función `angelito` en Supabase
+
+Puedes desplegarla desde el panel web de Supabase (**Edge Functions > angelito**, pegando el contenido de `supabase/functions/angelito/index.ts` y desactivando la verificación de JWT en la configuración de la función) o mediante Supabase CLI si prefieres usarlo localmente.
+
+### Paso 4: Publicar la web en GitHub Pages
+
+1. Sube el repositorio a GitHub en la rama `main`.
+2. En **Settings > Pages**, selecciona **GitHub Actions** como origen de publicación para que `.github/workflows/static.yml` despliegue el sitio automáticamente.
+
+## Actualizar un proyecto Supabase ya existente para activar la lista de deseos
+
+Si el proyecto de Supabase se creó con la versión anterior sin columna `wishlist`, quien administre Supabase solo debe realizar estos dos pasos desde el navegador (no borra sorteos ni participantes existentes):
+
+1. En **SQL Editor** de Supabase, pegar y ejecutar el contenido de `supabase/migrations/202612220001_lista_deseos.sql`:
+
+```sql
+alter table public.angelito_participants
+  add column if not exists wishlist text not null default ''
+  check (char_length(wishlist) <= 600);
 ```
 
-El `PROJECT_REF` es el identificador del proyecto que aparece en el URL del dashboard. Por ejemplo, si la dirección es `https://abcdefgh.supabase.co`, el ref es `abcdefgh`.
+2. En **Edge Functions > angelito** dentro del panel de Supabase, reemplazar el código por el contenido actualizado de `supabase/functions/angelito/index.ts` y pulsar **Deploy**.
 
-El archivo `supabase/config.toml` configura `verify_jwt = false` porque la función valida sus propias invitaciones y claves. La función usa las variables secretas que Supabase proporciona en su entorno; no debes copiar la clave secreta al frontend.
+## Uso
 
-Documentación oficial:
-- <https://supabase.com/docs/guides/functions/deploy>
-- <https://supabase.com/docs/guides/functions/secrets>
+1. **Crear el sorteo**: abre la página principal, define el nombre del sorteo y copia la clave de organización en un lugar seguro.
+2. **Invitar participantes**: añade los nombres (uno por línea) y envía a cada persona su enlace individual de invitación.
+3. **Inscribirse y anotar deseos**: cada participante abre su invitación, elige una contraseña privada de al menos 6 caracteres, escribe opcionalmente su lista de deseos y guarda su enlace personal.
+4. **Configurar restricciones y sortear**: añade las parejas que no deban tocarse entre sí y, cuando todos estén inscritos, pulsa **Realizar el sorteo**.
+5. **Consultar resultado y deseos**: cada participante abre su enlace personal, introduce su contraseña y ve a quién le tocó junto con la lista de deseos de esa persona, además de un cuadro para actualizar su propia lista cuando lo necesite.
 
-## Paso 4 — Publicar en GitHub Pages
+## Mantenimiento y pruebas
 
-1. Crea un repositorio nuevo en GitHub, por ejemplo `angelito-familiar`.
-2. Sube el contenido de esta carpeta al nivel principal del repositorio. Deben quedar `index.html`, `styles.css`, `app.js` y la carpeta `supabase` en la raíz.
-3. En el repositorio, abre **Settings → Pages**.
-4. En **Build and deployment**, elige **Deploy from a branch**.
-5. Selecciona la rama `main` y la carpeta `/(root)`, y guarda.
-6. GitHub mostrará la dirección pública de la página. Ábrela para comprobar que carga.
+Para ejecutar las pruebas automatizadas del flujo completo y la verificación de accesibilidad e higiene:
 
-Guía oficial: <https://docs.github.com/en/pages/quickstart>.
+```powershell
+node --test tests/angelito.test.mjs
+```
 
-## Paso 5 — Crear y repartir el angelito
+### Privacidad y límites técnicos
 
-1. Abre la página publicada y crea el sorteo.
-2. Escribe los nombres de los participantes, uno por línea.
-3. Copia cada invitación y envíasela directamente a su destinatario.
-4. Cada familiar abre su invitación y crea su contraseña privada. Después debe guardar el enlace personal que aparece en pantalla.
-5. Añade las restricciones mutuas necesarias en el panel (por ejemplo, madre ↔ hijo).
-6. Cuando todos hayan completado su inscripción, el botón **Sortear los angelitos** se habilitará.
-7. Realiza el sorteo una sola vez. Cada familiar vuelve a abrir su enlace personal, introduce su contraseña y consulta su asignación. Puede repetir la consulta cuando quiera.
+- La contraseña de cada participante nunca sale de su navegador; si la olvida, no es posible recuperar su clave privada.
+- El panel de organización indica si un participante ya completó su inscripción y si dejó lista de deseos, pero no muestra asignaciones del sorteo.
+- Quien posea acceso administrativo directo a la cuenta de Supabase controla el código del servidor; el esquema protege frente a consultas del panel y lecturas de la base de datos.
 
-## Importante: privacidad y límites
+## Desinstalación completa
 
-- La página no ofrece a la organizadora una lista de asignaciones. Los resultados se guardan cifrados, y cada participante necesita su contraseña para descifrar su propia asignación.
-- La contraseña de un participante no se envía al servidor. Si la olvida, no existe recuperación; debe conservarla.
-- La invitación se utiliza una sola vez para crear el acceso. El enlace personal sirve para consultas posteriores, pero también requiere la contraseña.
-- La organizadora puede ver nombres, estado de inscripción y restricciones, pero no los resultados desde la interfaz.
-- **Límite de confianza técnica:** quien tenga permisos de propietaria/administradora del proyecto Supabase puede modificar o sustituir el código de la Edge Function antes de un sorteo futuro. Por tanto, este diseño protege frente a la consulta normal del panel y frente a la lectura directa de la base de datos, pero no es una garantía contra una administradora técnica maliciosa que altere el backend. Para una garantía independiente de ese tipo haría falta una auditoría externa o un protocolo de sorteo verificable por terceros.
-- GitHub Pages publica el código del sitio en Internet. No subas al repositorio contraseñas, claves secretas, listas familiares ni enlaces de invitación.
+Al ser un proyecto autocontenido, no deja archivos, variables de entorno ni configuraciones en el sistema operativo:
 
-## Solución de problemas
-
-- **“La página todavía no está conectada a Supabase”**: comprueba los valores de `supabaseUrl` y `publishableKey` en `app.js`.
-- **Error al conectar con la función**: comprueba que ejecutaste `supabase functions deploy angelito` en el proyecto correcto.
-- **Error de tabla inexistente**: vuelve a ejecutar el SQL de la migración en el SQL Editor.
-- **No se habilita el sorteo**: revisa que todos los participantes abrieron su invitación y completaron la creación de contraseña.
-- **No existe una combinación válida**: algunas restricciones se contradicen. Quita una o más parejas de exclusión y vuelve a intentar.
+1. **Equipo local**: elimina la carpeta `angelito-familiar-2026`.
+2. **GitHub**: desactiva GitHub Pages en **Settings > Pages** o elimina el repositorio si ya no se necesita.
+3. **Supabase**: elimina el proyecto desde **Project Settings > General > Delete Project**, o ejecuta `drop table if exists public.angelito_exclusions, public.angelito_participants, public.angelito_events cascade;` en **SQL Editor** y borra la función `angelito` en **Edge Functions**.

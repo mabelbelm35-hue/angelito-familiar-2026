@@ -9,6 +9,9 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
+const MAX_WISHLIST_LENGTH = 600;
+const SIGNATURE_WINDOW_MS = 10 * 60 * 1000;
+
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 function getDatabaseKey(): string {
   const legacy = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || Deno.env.get("SUPABASE_SECRET_KEY");
@@ -18,7 +21,7 @@ function getDatabaseKey(): string {
     try {
       const parsed = JSON.parse(secrets);
       if (typeof parsed.default === "string") return parsed.default;
-    } catch { /* handled below */ }
+    } catch { /* se gestiona debajo */ }
   }
   throw new Error("No se encontró la clave secreta del backend de Supabase.");
 }
@@ -41,6 +44,39 @@ function b64(buffer: ArrayBuffer): string {
   let binary = "";
   for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(binary);
+}
+function fromB64(text: string): ArrayBuffer {
+  const binary = atob(text);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes.buffer;
+}
+function cleanWishlist(value: unknown): string {
+  const normalized = String(value ?? "").replace(/\r\n/g, "\n").trim();
+  if (normalized.length > MAX_WISHLIST_LENGTH) {
+    throw new Error(`La lista de deseos no puede superar los ${MAX_WISHLIST_LENGTH} caracteres.`);
+  }
+  return normalized;
+}
+async function verifyWishlistSignature(publicJwk: JsonWebKey, payload: string, signatureB64: string): Promise<boolean> {
+  if (!publicJwk || publicJwk.kty !== "RSA" || !publicJwk.n || !publicJwk.e || !signatureB64) return false;
+  try {
+    const key = await crypto.subtle.importKey(
+      "jwk",
+      { kty: "RSA", n: publicJwk.n, e: publicJwk.e },
+      { name: "RSA-PSS", hash: "SHA-256" },
+      false,
+      ["verify"]
+    );
+    return await crypto.subtle.verify(
+      { name: "RSA-PSS", saltLength: 32 },
+      key,
+      fromB64(signatureB64),
+      new TextEncoder().encode(payload)
+    );
+  } catch {
+    return false;
+  }
 }
 async function db(path: string, method = "GET", body?: unknown, prefer?: string) {
   const headers: Record<string, string> = {
@@ -76,7 +112,7 @@ async function checkAdmin(eventId: string, adminKey: string) {
   return event;
 }
 async function getParticipant(participantId: string) {
-  const rows = await db(`angelito_participants?select=id,event_id,name,invite_hash,public_key,private_key_ciphertext,private_key_iv,private_key_salt,result_ciphertext,joined_at&id=eq.${encodeURIComponent(participantId)}&limit=1`);
+  const rows = await db(`angelito_participants?select=id,event_id,name,wishlist,invite_hash,public_key,private_key_ciphertext,private_key_iv,private_key_salt,result_ciphertext,joined_at&id=eq.${encodeURIComponent(participantId)}&limit=1`);
   if (!rows?.length) throw new Error("No encontramos esta invitación o enlace personal.");
   return rows[0];
 }
@@ -152,10 +188,16 @@ Deno.serve(async (req: Request) => {
     if (action === "list_admin") {
       const event = await getEvent(String(body.event_id || ""));
       if ((await digest(String(body.admin_key || ""))) !== event.admin_hash) return fail("La clave de organización no es correcta.", 401);
-      const [participants, rules] = await Promise.all([
-        db(`angelito_participants?select=id,name,joined_at&event_id=eq.${encodeURIComponent(event.id)}&order=created_at.asc`),
+      const [rawParticipants, rules] = await Promise.all([
+        db(`angelito_participants?select=id,name,joined_at,wishlist&event_id=eq.${encodeURIComponent(event.id)}&order=created_at.asc`),
         db(`angelito_exclusions?select=person_a,person_b&event_id=eq.${encodeURIComponent(event.id)}&order=created_at.asc`),
       ]);
+      const participants = rawParticipants.map((p: any) => ({
+        id: p.id,
+        name: p.name,
+        joined_at: p.joined_at,
+        has_wishlist: Boolean(p.wishlist && String(p.wishlist).trim()),
+      }));
       return json({ event_name: event.name, status: event.status, participants, exclusions: rules });
     }
 
@@ -215,8 +257,10 @@ Deno.serve(async (req: Request) => {
       if (!person.invite_hash || tokenHash !== person.invite_hash) return fail("Esta invitación ya fue utilizada o no es válida.", 403);
       if (!body.public_key || body.public_key.kty !== "RSA" || !body.public_key.n || !body.public_key.e) return fail("No se pudo crear la clave pública.");
       if (!body.private_key_ciphertext || !body.private_key_iv || !body.private_key_salt) return fail("No se recibieron los datos cifrados de tu clave privada.");
+      const wishlist = cleanWishlist(body.wishlist || "");
       const updated = await db(`angelito_participants?id=eq.${encodeURIComponent(person.id)}&invite_hash=eq.${encodeURIComponent(tokenHash)}`, "PATCH", {
         invite_hash: null,
+        wishlist,
         public_key: body.public_key,
         private_key_ciphertext: String(body.private_key_ciphertext),
         private_key_iv: String(body.private_key_iv),
@@ -224,7 +268,22 @@ Deno.serve(async (req: Request) => {
         joined_at: new Date().toISOString(),
       }, "return=representation");
       if (!updated?.length) return fail("Esta invitación ya fue utilizada. Abre tu enlace personal si ya completaste el registro.", 409);
-      return json({ ok: true });
+      return json({ ok: true, wishlist_saved: true });
+    }
+
+    if (action === "save_wishlist") {
+      const person = await getParticipant(String(body.participant_id || ""));
+      if (!person.joined_at || !person.public_key) return fail("Primero debes completar tu inscripción desde tu invitación.", 403);
+      const wishlist = cleanWishlist(body.wishlist || "");
+      const timestamp = Number(body.timestamp);
+      if (!Number.isFinite(timestamp) || Math.abs(Date.now() - timestamp) > SIGNATURE_WINDOW_MS) {
+        return fail("La solicitud caducó. Revisa la hora de tu dispositivo y vuelve a intentarlo.", 400);
+      }
+      const signedPayload = `angelito-wishlist:${person.id}:${timestamp}:${wishlist}`;
+      const valid = await verifyWishlistSignature(person.public_key, signedPayload, String(body.signature || ""));
+      if (!valid) return fail("No se pudo verificar tu firma privada.", 403);
+      await db(`angelito_participants?id=eq.${encodeURIComponent(person.id)}`, "PATCH", { wishlist }, "return=minimal");
+      return json({ ok: true, wishlist });
     }
 
     if (action === "add_exclusion" || action === "remove_exclusion") {
@@ -281,12 +340,28 @@ Deno.serve(async (req: Request) => {
       const person = await getParticipant(String(body.participant_id || ""));
       if (!person.joined_at || !person.private_key_ciphertext) return fail("Primero debes completar tu inscripción desde la invitación que recibiste.", 403);
       const event = await getEvent(person.event_id);
-      if (event.status !== "drawn") return json({ status: event.status, event_name: event.name, name: person.name });
+      if (event.status !== "drawn") {
+        return json({
+          status: event.status,
+          event_name: event.name,
+          name: person.name,
+          my_wishlist: person.wishlist || "",
+          private_key_ciphertext: person.private_key_ciphertext,
+          private_key_iv: person.private_key_iv,
+          private_key_salt: person.private_key_salt,
+        });
+      }
       if (!person.result_ciphertext) return fail("Tu resultado todavía no está disponible. Contacta a la persona organizadora.", 404);
+      // Se entregan todas las listas del evento juntas para que el servidor no sepa cuál consulta el navegador tras descifrar.
+      const peers = await db(`angelito_participants?select=name,wishlist&event_id=eq.${encodeURIComponent(person.event_id)}`);
+      const wishlists: Record<string, string> = {};
+      for (const peer of peers) wishlists[String(peer.name)] = String(peer.wishlist || "");
       return json({
         status: "drawn",
         event_name: event.name,
         name: person.name,
+        my_wishlist: person.wishlist || "",
+        wishlists,
         result_ciphertext: person.result_ciphertext,
         private_key_ciphertext: person.private_key_ciphertext,
         private_key_iv: person.private_key_iv,
