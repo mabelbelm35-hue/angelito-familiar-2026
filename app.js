@@ -308,9 +308,9 @@ async function enrollParticipant(id, invite) {
         <h1>¡Hola, ${escapeHtml(meta.name)}!</h1>
         <p class="section-copy">Te han invitado a <strong>${escapeHtml(meta.event_name)}</strong>. Antes del sorteo, crea una contraseña que solo tú conozcas. La necesitarás para descubrir y volver a consultar tu resultado.</p>
         <form id="enroll-form" style="text-align:left">
-          <div class="field"><label for="passphrase">Tu contraseña privada</label><input id="passphrase" type="password" minlength="12" autocomplete="new-password" required placeholder="Mínimo 12 caracteres"></div>
-          <div class="field"><label for="passphrase-confirm">Repite la contraseña</label><input id="passphrase-confirm" type="password" minlength="12" autocomplete="new-password" required></div>
-          <p class="helper">No compartas esta contraseña. No se envía al servidor ni se puede recuperar si la olvidas. Usa al menos 12 caracteres; una frase privada fácil de recordar es ideal.</p>
+          <div class="field"><label for="passphrase">Tu contraseña privada</label><input id="passphrase" type="password" minlength="6" autocomplete="new-password" required placeholder="Mínimo 6 caracteres"></div>
+          <div class="field"><label for="passphrase-confirm">Repite la contraseña</label><input id="passphrase-confirm" type="password" minlength="6" autocomplete="new-password" required></div>
+          <p class="helper">No compartas esta contraseña. No se envía al servidor ni se puede recuperar si la olvidas. Usa al menos 6 caracteres; una frase privada fácil de recordar es ideal.</p>
           <button class="btn block" type="submit">Crear mi acceso privado</button>
         </form>
       </section>`;
@@ -318,7 +318,7 @@ async function enrollParticipant(id, invite) {
       e.preventDefault();
       const password = document.getElementById("passphrase").value;
       const confirm = document.getElementById("passphrase-confirm").value;
-      if (password.length < 12) return showToast("Usa al menos 12 caracteres; una frase privada es mejor.");
+      if (password.length < 6) return showToast("Usa al menos 6 caracteres; una frase privada es mejor.");
       if (password !== confirm) return showToast("Las contraseñas no coinciden.");
       setLoading("Protegiendo tu acceso", "Generando tu clave privada. Nadie más podrá descifrarla sin tu contraseña.");
       try {
